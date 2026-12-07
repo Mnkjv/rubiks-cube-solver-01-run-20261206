@@ -442,6 +442,76 @@ function inverseCube(c) {
   return d;
 }
 
+// ------------------------------------------------------- rotation variants
+// A whole-cube rotation is NOT a cubie permutation (it moves the centres, so
+// re-parsing a rotated facelet string gives mismatched parity — bug 3). The
+// correct form is a FRAME CHANGE: rigidly rotate the facelet string (each
+// sticker moves to its rotated position, keyed by (position, normal)), then
+// rename colours by the face map so the new frame's centres read standard.
+// The result parses to a valid state whose scramble is the renamed scramble,
+// and a solution for it maps back by renaming each move's face through the
+// inverse map (power preserved: a proper rotation keeps the clockwise
+// sense). Each variant solution is verified by replay on the ORIGINAL cube
+// before it is even considered, so a bad mapping can only waste time, never
+// corrupt a result. Rotations below change the U/D axis (the phase-1 axis):
+// RX makes old F the new U, RZ makes old R the new U.
+// faceMap indexed by old face (U=0 R=1 F=2 D=3 L=4 B=5), value = new face.
+const ROTATIONS = [
+  [2, 1, 3, 5, 4, 0], // RX: U->F, F->D, D->B, B->U, R/L fixed
+  [1, 3, 2, 4, 0, 5], // RZ: U->R, R->D, D->L, L->U, F/B fixed
+];
+const NODES_ROT = 2000000;
+// 3-D position / outward normal of facelet (face f, row r, col c); x=right,
+// y=up, z=front (Kociemba net layout, as in the facelet-conversion comment).
+function faceletPN(f, r, c) {
+  switch (f) {
+    case 0: return { p: [c - 1, 1, r - 1], n: [0, 1, 0] };
+    case 1: return { p: [1, 1 - r, 1 - c], n: [1, 0, 0] };
+    case 2: return { p: [c - 1, 1 - r, 1], n: [0, 0, 1] };
+    case 3: return { p: [c - 1, -1, 1 - r], n: [0, -1, 0] };
+    case 4: return { p: [-1, 1 - r, c - 1], n: [-1, 0, 0] };
+    default: return { p: [1 - c, 1 - r, -1], n: [0, 0, -1] };
+  }
+}
+const FACE_NORMAL = [[0, 1, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0], [-1, 0, 0], [0, 0, -1]];
+function rotateRenameCube(c, faceMap) {
+  // Rotation matrix from the face map: M sends the normal of old face f to
+  // the normal of face faceMap[f]. Columns are the images of (1,0,0)=R,
+  // (0,1,0)=U, (0,0,1)=F normals.
+  const cx = FACE_NORMAL[faceMap[1]], cy = FACE_NORMAL[faceMap[0]], cz = FACE_NORMAL[faceMap[2]];
+  const mat = (v) => [v[0] * cx[0] + v[1] * cy[0] + v[2] * cz[0], v[0] * cx[1] + v[1] * cy[1] + v[2] * cz[1], v[0] * cx[2] + v[1] * cy[2] + v[2] * cz[2]];
+  const key = (p, n) => p.join(',') + '|' + n.join(',');
+  const lookup = new Map();
+  for (let i = 0; i < 54; i++) {
+    const { p, n } = faceletPN((i / 9) | 0, ((i % 9) / 3) | 0, i % 3);
+    lookup.set(key(p, n), i);
+  }
+  const s = cubeToFacelets(c);
+  const s2 = new Array(54);
+  for (let i = 0; i < 54; i++) {
+    const { p, n } = faceletPN((i / 9) | 0, ((i % 9) / 3) | 0, i % 3);
+    const j = lookup.get(key(mat(p), mat(n)));
+    if (j === undefined) return null;
+    s2[j] = s[i];
+  }
+  let t = '';
+  for (let i = 0; i < 54; i++) t += FACES[faceMap[FACES.indexOf(s2[i])]];
+  return cubeFromFacelets(t);
+}
+function invFaceMap(faceMap) {
+  const inv = new Array(6);
+  for (let f = 0; f < 6; f++) inv[faceMap[f]] = f;
+  return inv;
+}
+function mapMovesBack(moves, invMap) {
+  return moves.map((m) => invMap[(m / 3) | 0] * 3 + (m % 3));
+}
+function solvesCube(cube, moves) {
+  const c = cloneCube(cube);
+  for (const m of moves) turnMove(c, m);
+  return isSolved(c);
+}
+
 // ------------------------------------------------------------------- driver
 // Node budgets (deterministic: node counts only, never the clock). The
 // direct variant gets the larger share; the inverse variant runs only when
@@ -465,6 +535,18 @@ function solveOne(facelets) {
     const inv = inverseCube(orig);
     const invSol = makeSolver(inv).solve(NODES_INVERSE);
     if (invSol !== null) consider(invertMoves(invSol));
+  }
+  // Variant 3: face-relabelling rotations (proper cubie conjugation; each
+  // solution verified by replay on the original cube before considering).
+  if (best === null || best.length > 16) {
+    for (const fm of ROTATIONS) {
+      const rot = rotateRenameCube(orig, fm);
+      if (rot === null) continue;
+      const rotSol = makeSolver(rot).solve(NODES_ROT);
+      if (rotSol === null) continue;
+      const mapped = mapMovesBack(rotSol, invFaceMap(fm));
+      if (solvesCube(orig, mapped)) consider(mapped);
+    }
   }
   // Whole-cube rotation variants are NOT used: rotating the facelet string
   // and re-parsing yields a cubie with mismatched corner/edge parity
