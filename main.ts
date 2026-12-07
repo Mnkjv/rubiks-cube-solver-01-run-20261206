@@ -446,8 +446,8 @@ function inverseCube(c) {
 // Node budgets (deterministic: node counts only, never the clock). The
 // direct variant gets the larger share; the inverse variant runs only when
 // the direct result still has room to improve (above 16 moves).
-const NODES_DIRECT = 20000000;
-const NODES_INVERSE = 10000000;
+const NODES_DIRECT = 40000000;
+const NODES_INVERSE = 20000000;
 const NODES_FALLBACK = 5000000;
 
 function solveOne(facelets) {
